@@ -25,6 +25,16 @@ priority_tiers:
     subject_prefix: ""
     email_importance: normal
 
+# ── WORKDAY RATE LIMITS ──────────────────────────────────────────────────────
+# Workday blocks sources that ask too often. These settings keep the monitor's
+# Workday traffic low. High-priority companies keep their own schedule above.
+rate_limits:
+  workday:
+    poll_seconds: 3600              # normal-priority Workday companies: once an hour
+    full_sweep_minutes: 720         # full re-read twice a day
+    seconds_between_requests: 4     # never more than one Workday request every 4 seconds
+    pause_minutes_after_block: 45   # if Workday says "too many requests", stop asking for 45 min
+
 # ── EMAIL ────────────────────────────────────────────────────────────────────
 # The password is NOT stored here. Set it as an environment variable:
 #   SMTP_PASSWORD  (for Gmail: a 16-character "app password", not your login password)
@@ -162,7 +172,9 @@ companies:
   - name: Capital One
     adapter: workday            # careers site capitalonecareers.com runs on Workday
     workday: {host: capitalone.wd12.myworkdayjobs.com, tenant: capitalone, site: Capital_One, search_text: analyst}
-    fast_pages: 5               # newest 100 "analyst" postings on every check
+    fast_pages: 2               # newest 40 "analyst" postings on every check
+    poll_seconds: 300           # every 5 minutes (Workday blocks faster checking)
+    full_sweep_minutes: 120
     strict_titles: true
     roles:
       - Senior Data Analyst
@@ -171,7 +183,9 @@ companies:
   - name: BlackRock
     adapter: workday            # careers.blackrock.com runs on Workday
     workday: {host: blackrock.wd1.myworkdayjobs.com, tenant: blackrock, site: BlackRock_Professional}
-    fast_pages: 5
+    fast_pages: 2
+    poll_seconds: 300           # every 5 minutes (Workday blocks faster checking)
+    full_sweep_minutes: 120
     roles:
       - Investment Analyst
       - Data Analyst

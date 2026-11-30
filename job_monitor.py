@@ -30,6 +30,7 @@ import smtplib
 import sqlite3
 import ssl
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, Future
 from dataclasses import dataclass, field, asdict
@@ -82,6 +83,19 @@ class FetchError(Exception):
 # HTTP helper
 # ════════════════════════════════════════════════════════════════════════════
 class Http:
+    # Shared by every Http object: spacing between requests to one platform, and a pause
+    # for that whole platform after it answers "too many requests".
+    limits: dict[str, dict] = {}          # group -> {"gap": seconds, "cooldown": seconds}
+    _next_ok: dict[str, float] = {}
+    blocked_until: dict[str, float] = {}
+    on_block = None                       # callback(group, until) so the pause survives restarts
+    _lock = threading.Lock()
+
+    @staticmethod
+    def group_of(url: str) -> str:
+        host = re.sub(r"^https?://", "", url).split("/", 1)[0].lower()
+        return "workday" if ("myworkdayjobs.com" in host or "myworkdaysite.com" in host) else ""
+
     def __init__(self, user_agent: str, timeout: float, page_delay: float):
         self.s = requests.Session()
         self.s.headers.update({"User-Agent": user_agent, "Accept": "application/json"})
@@ -89,12 +103,34 @@ class Http:
         self.page_delay = page_delay
 
     def request(self, method: str, url: str, **kw) -> requests.Response:
+        g = self.group_of(url)
+        lim = Http.limits.get(g) if g else None
+        if lim:
+            with Http._lock:
+                now = time.time()
+                until = Http.blocked_until.get(g, 0)
+                if until > now:
+                    raise FetchError(f"{g} paused after a rate limit, {int(until - now)}s left",
+                                     retry_after=until - now + random.uniform(5, 60))
+                wait = Http._next_ok.get(g, 0) - now
+                Http._next_ok[g] = max(now, Http._next_ok.get(g, 0)) + lim["gap"]
+            if wait > 0:
+                time.sleep(wait)
         try:
             r = self.s.request(method, url, timeout=self.timeout, **kw)
         except requests.RequestException as e:
             raise FetchError(f"{method} {url}: {e}") from e
         if r.status_code in (429, 503):
             ra = r.headers.get("Retry-After", "")
+            if lim and r.status_code == 429:
+                until = time.time() + lim["cooldown"]
+                with Http._lock:
+                    if until > Http.blocked_until.get(g, 0):
+                        Http.blocked_until[g] = until
+                        log.warning("%s answered 'too many requests': pausing all %s checks for %d minutes",
+                                    g, g, lim["cooldown"] // 60)
+                        if Http.on_block:
+                            Http.on_block(g, until)
             raise FetchError(f"{method} {url}: HTTP {r.status_code} (rate limited)",
                              retry_after=float(ra) if ra.isdigit() else None)
         if r.status_code >= 400:
@@ -152,7 +188,8 @@ class WorkdayAdapter(Adapter):
         self.api = f"https://{w['host']}/wday/cxs/{w['tenant']}/{w['site']}"
 
     def list_jobs(self, full: bool) -> list[Job]:
-        max_pages = 10_000 if full else int(self.c.get("fast_pages", 3))
+        max_pages = (int(self.c.get("full_sweep_max_pages", 10)) if full
+                     else int(self.c.get("fast_pages", 3)))
         jobs, offset, total = [], 0, None
         for _ in range(max_pages):
             data = self.http.json("POST", f"{self.api}/jobs", json={
@@ -887,12 +924,34 @@ class Monitor:
         s = cfg.data.get("settings") or {}
         base = cfg.path.parent
         self.state = State(str(base / s.get("state_file", "job_monitor_state.db")))
+        self._block_queue: list = []
         self.http_args = (s.get("user_agent", "job-alert-monitor/1.0 (personal job search)"),
                           float(s.get("request_timeout_seconds", 20)),
                           float(s.get("page_delay_seconds", 0.4)))
         self.emailer = Emailer(cfg.data, dry_run)
         self.sched: dict[str, Sched] = {}
+        self._apply_rate_limits()
         self.pool = ThreadPoolExecutor(max_workers=int(s.get("max_parallel_companies", 6)))
+
+    def _apply_rate_limits(self):
+        if not hasattr(Http, "limits"):     # replaced in tests
+            return
+        rl = (self.cfg.data.get("rate_limits") or {}).get("workday") or {}
+        Http.limits["workday"] = {"gap": float(rl.get("seconds_between_requests", 4)),
+                                  "cooldown": int(float(rl.get("pause_minutes_after_block", 45)) * 60)}
+        saved = self.state.get_meta("blocked:workday")
+        if saved > time.time():
+            Http.blocked_until["workday"] = max(Http.blocked_until.get("workday", 0), saved)
+        Http.on_block = lambda g, until: self._block_queue.append((g, until))
+
+    def _timing(self, c: dict, tier_name: str, tier: dict) -> tuple[float, float]:
+        """(poll seconds, full-sweep seconds) for a company, honouring per-platform overrides."""
+        ov = {} if tier_name == "high" else \
+            ((self.cfg.data.get("rate_limits") or {}).get(c["adapter"]) or {})
+        poll = float(c.get("poll_seconds") or ov.get("poll_seconds") or tier["poll_seconds"])
+        sweep = float(c.get("full_sweep_minutes") or ov.get("full_sweep_minutes")
+                      or tier["full_sweep_minutes"]) * 60
+        return poll, sweep
 
     def adapter(self, company: dict) -> Adapter:
         return ADAPTERS[company["adapter"]](company, Http(*self.http_args))
@@ -1015,19 +1074,26 @@ class Monitor:
                 except Exception as e:
                     log.error("config.yaml has an error, keeping the previous settings: %s", e)
                     self.cfg.mtime = self.cfg.path.stat().st_mtime
+            while self._block_queue:
+                g, until = self._block_queue.pop()
+                self.state.set_meta(f"blocked:{g}", until)
             now = time.time()
             for c in self.cfg.companies():
                 name = c["name"]
                 tier_name, tier = self.cfg.tier_of(c)
-                sweep_every = float(c.get("full_sweep_minutes") or tier["full_sweep_minutes"]) * 60
-                if name not in self.sched:      # sweep times survive restarts
-                    self.sched[name] = Sched(next_sweep=self.state.get_meta(f"sweep:{name}") + sweep_every)
+                poll, sweep_every = self._timing(c, tier_name, tier)
+                if name not in self.sched:      # check and sweep times survive restarts
+                    last = self.state.get_meta(f"check:{name}")
+                    self.sched[name] = Sched(
+                        next_sweep=self.state.get_meta(f"sweep:{name}") + sweep_every,
+                        next_due=(last + poll * random.uniform(0.9, 1.1)) if last else
+                        now + random.uniform(0, min(poll, 600)))
                 sc = self.sched[name]
                 if sc.running is not None:
                     if not sc.running.done():
                         continue
                     fut, sc.running = sc.running, None
-                    poll = float(c.get("poll_seconds") or tier["poll_seconds"])
+                    self.state.set_meta(f"check:{name}", time.time())
                     try:
                         adapter, jobs = fut.result()
                         self.process(c, jobs, sc.full, adapter)
@@ -1038,11 +1104,11 @@ class Monitor:
                             sc.next_sweep = time.time() + sweep_every
                     except FetchError as e:
                         sc.failures += 1
-                        delay = e.retry_after or min(poll * 2 ** sc.failures, 300)
+                        delay = e.retry_after or min(poll * 2 ** sc.failures, max(300, poll))
                         log.warning("%s: fetch failed (%s). Retrying in %.0fs.", name, e, delay)
                     except Exception:
                         sc.failures += 1
-                        delay = min(poll * 2 ** sc.failures, 300)
+                        delay = min(poll * 2 ** sc.failures, max(300, poll))
                         log.exception("%s: unexpected error. Retrying in %.0fs.", name, delay)
                     sc.next_due = time.time() + delay * random.uniform(0.9, 1.1)
                     continue
