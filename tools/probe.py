@@ -29,13 +29,13 @@ WD = [
 ]
 def wd(name, host, tenant, site):
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
-    for attempt in range(4):
+    for attempt in range(2):
         try:
             r = S.post(url, json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": "analyst"}, timeout=20)
         except Exception as e:
             print(f"WD   {name:18} ERR {type(e).__name__} {host}/{site}"); return
         if r.status_code == 429:
-            time.sleep(20 * (attempt + 1)); continue
+            time.sleep(5); continue
         break
     info = ""
     if r.status_code == 200:
