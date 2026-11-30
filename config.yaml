@@ -794,6 +794,107 @@ companies:
     adapter: lever
     lever: {company: spotify}
 
+  # ── More finance companies with H-1B sponsorship history (added Nov 29) ──
+  - name: Capital Group
+    adapter: workday
+    workday: {host: capgroup.wd1.myworkdayjobs.com, tenant: capgroup, site: "capitalgroupcareers", search_text: analyst}
+
+  - name: MassMutual
+    adapter: workday
+    workday: {host: massmutual.wd1.myworkdayjobs.com, tenant: massmutual, site: "MMCareers", search_text: analyst}
+
+  - name: Remitly
+    adapter: workday
+    workday: {host: remitly.wd5.myworkdayjobs.com, tenant: remitly, site: "Remitly_Careers", search_text: analyst}
+
+  - name: Guardian Life
+    adapter: workday
+    workday: {host: guardianlife.wd5.myworkdayjobs.com, tenant: guardianlife, site: "Guardian-Life-Careers", search_text: analyst}
+
+  - name: AllianceBernstein
+    adapter: workday
+    workday: {host: abglobal.wd1.myworkdayjobs.com, tenant: abglobal, site: "alliancebernsteincareers", search_text: analyst}
+
+  - name: Fifth Third
+    adapter: workday
+    workday: {host: fifththird.wd5.myworkdayjobs.com, tenant: fifththird, site: "53careers", search_text: analyst}
+
+  - name: BMO
+    adapter: workday
+    workday: {host: bmo.wd3.myworkdayjobs.com, tenant: bmo, site: "External", search_text: analyst}
+
+  - name: Cboe
+    adapter: workday
+    workday: {host: cboe.wd1.myworkdayjobs.com, tenant: cboe, site: "External_Career_CBOE", search_text: analyst}
+
+  - name: Upstart
+    adapter: greenhouse
+    greenhouse: {board: upstart}
+
+  - name: Ripple
+    adapter: greenhouse
+    greenhouse: {board: ripple}
+
+  - name: Hudson River Trading
+    adapter: greenhouse
+    greenhouse: {board: wehrtyou}
+
+  - name: Earnin
+    adapter: greenhouse
+    greenhouse: {board: earnin}
+
+  - name: Optiver
+    adapter: greenhouse
+    greenhouse: {board: optiverus}
+
+  - name: Bridgewater
+    adapter: greenhouse
+    greenhouse: {board: bridgewater89}
+
+  - name: Betterment
+    adapter: greenhouse
+    greenhouse: {board: betterment}
+
+  - name: Addepar
+    adapter: greenhouse
+    greenhouse: {board: addepar1}
+
+  - name: Squarepoint Capital
+    adapter: greenhouse
+    greenhouse: {board: squarepointcapital}
+
+  - name: PDT Partners
+    adapter: greenhouse
+    greenhouse: {board: pdtpartners}
+
+  - name: Akuna Capital
+    adapter: greenhouse
+    greenhouse: {board: akunacapital}
+
+  - name: Flow Traders
+    adapter: greenhouse
+    greenhouse: {board: flowtraders}
+
+  - name: General Atlantic
+    adapter: greenhouse
+    greenhouse: {board: generalatlantic}
+
+  - name: Clear Street
+    adapter: greenhouse
+    greenhouse: {board: clearstreet}
+
+  - name: Kalshi
+    adapter: ashby
+    ashby: {board: kalshi}
+
+  - name: Column
+    adapter: ashby
+    ashby: {board: column}
+
+  - name: Wealthfront
+    adapter: lever
+    lever: {company: wealthfront}
+
   # Not connected yet (their careers sites use systems this script cannot read):
   #   American Express, Visa, Charles Schwab, UBS, BNY, Navy Federal, First Citizens,
   #   Intercontinental Exchange, Citadel.  Discover is now part of Capital One.
